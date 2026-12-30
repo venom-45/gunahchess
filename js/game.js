@@ -217,6 +217,7 @@ function executeMove(fromR, fromC, toR, toC, moveObj, isBot = false) {
     const piece = board[fromR][fromC];
     const captured = board[toR][toC];
 
+    if (window.GunahChessSounds) window.GunahChessSounds.play((captured || moveObj.enPassant) ? 'capture' : 'move');
     if (!isBot) undoStack.push(createSnapshot());
     hintMove = null;
 
@@ -283,6 +284,7 @@ function finalizeMove(fromR, fromC, toR, toC) {
 
     if (!hasMoves) {
         isGameOver = true;
+        if (window.GunahChessSounds) window.GunahChessSounds.play(inCheck ? 'checkmate' : 'move');
         if (inCheck) {
             statusEl.textContent = `CHECKMATE! ${turn === 'w' ? botName : playerName} Wins!`;
             statusEl.style.color = 'var(--accent-red-bright)';
@@ -291,6 +293,7 @@ function finalizeMove(fromR, fromC, toR, toC) {
             statusEl.style.color = 'var(--text-muted)';
         }
     } else {
+        if (inCheck && window.GunahChessSounds) window.GunahChessSounds.play('check');
         updateStatus();
         if (turn === botColor && !isGameOver) {
             // Trigger Bot
@@ -357,6 +360,7 @@ function showPromotionModal(color) {
         const btn = document.createElement('button');
         btn.className = `promo-btn ${color}-${type}`;
         btn.onclick = () => {
+            if (window.GunahChessSounds) window.GunahChessSounds.play('promotion');
             board[pendingPromotion.to.r][pendingPromotion.to.c] = { type, color, hasMoved: true };
             const { from, to } = pendingPromotion;
             pendingPromotion = null;
@@ -494,6 +498,21 @@ document.getElementById('btn-new-game').addEventListener('click', initGame);
 document.getElementById('btn-undo').addEventListener('click', undoMove);
 document.getElementById('btn-hint').addEventListener('click', showHint);
 document.getElementById('btn-flip').addEventListener('click', flipBoard);
+const soundButton = document.getElementById('btn-sound');
+function refreshSoundButton() {
+    if (!soundButton || !window.GunahChessSounds) return;
+    const enabled = window.GunahChessSounds.isEnabled();
+    soundButton.textContent = 'Sound: ' + (enabled ? 'ON' : 'OFF');
+    soundButton.setAttribute('aria-pressed', String(enabled));
+}
+if (soundButton && window.GunahChessSounds) {
+    refreshSoundButton();
+    soundButton.addEventListener('click', () => {
+        window.GunahChessSounds.unlock();
+        window.GunahChessSounds.toggle();
+        refreshSoundButton();
+    });
+}
 
 document.addEventListener('keydown', event => {
     const target = event.target;
