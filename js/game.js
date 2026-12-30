@@ -27,6 +27,62 @@ let capturedPieces = { w: [], b: [] };
 let isGameOver = false;
 let pendingPromotion = null;
 let isBotThinking = false;
+let boardFlipped = false;
+let lastMove = null;
+let hintMove = null;
+let undoStack = [];
+let botTimer = null;
+
+function cloneBoard(source) {
+    return source.map(row => row.map(piece => piece ? { ...piece } : null));
+}
+
+function createSnapshot() {
+    return {
+        board: cloneBoard(board),
+        turn,
+        enPassantTarget: enPassantTarget ? { ...enPassantTarget } : null,
+        castlingRights: { ...castlingRights },
+        moveHistory: [...moveHistory],
+        capturedPieces: {
+            w: capturedPieces.w.map(piece => ({ ...piece })),
+            b: capturedPieces.b.map(piece => ({ ...piece }))
+        },
+        isGameOver,
+        lastMove: lastMove ? { ...lastMove } : null
+    };
+}
+
+function restoreSnapshot(snapshot) {
+    board = cloneBoard(snapshot.board);
+    turn = snapshot.turn;
+    enPassantTarget = snapshot.enPassantTarget ? { ...snapshot.enPassantTarget } : null;
+    castlingRights = { ...snapshot.castlingRights };
+    moveHistory = [...snapshot.moveHistory];
+    capturedPieces = {
+        w: snapshot.capturedPieces.w.map(piece => ({ ...piece })),
+        b: snapshot.capturedPieces.b.map(piece => ({ ...piece }))
+    };
+    isGameOver = snapshot.isGameOver;
+    lastMove = snapshot.lastMove ? { ...snapshot.lastMove } : null;
+    pendingPromotion = null;
+    selectedSquare = null;
+    validMovesForSelected = [];
+    hintMove = null;
+    isBotThinking = false;
+    promotionModal.classList.add('hidden');
+    renderBoard();
+    renderSidebar();
+    updateStatus();
+    updateControlStates();
+}
+
+function updateControlStates() {
+    const undoButton = document.getElementById('btn-undo');
+    if (undoButton) undoButton.disabled = undoStack.length === 0;
+    const hintButton = document.getElementById('btn-hint');
+    if (hintButton) hintButton.disabled = isGameOver || turn !== playerColor || isBotThinking || !!pendingPromotion;
+}
 
 const initialLayout = [
     ['bR', 'bN', 'bB', 'bQ', 'bK', 'bB', 'bN', 'bR'],
@@ -53,18 +109,29 @@ function initGame() {
     capturedPieces = { w: [], b: [] };
     isGameOver = false;
     isBotThinking = false;
-    
+    if (botTimer) clearTimeout(botTimer);
+    botTimer = null;
+    boardFlipped = false;
+    lastMove = null;
+    hintMove = null;
+    undoStack = [];
+
     renderBoard();
     renderSidebar();
     updateStatus();
+    updateControlStates();
 }
 
 function renderBoard() {
     boardEl.innerHTML = '';
-    for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
+    for (let displayR = 0; displayR < 8; displayR++) {
+        for (let displayC = 0; displayC < 8; displayC++) {
+            const r = boardFlipped ? 7 - displayR : displayR;
+            const c = boardFlipped ? 7 - displayC : displayC;
             const sq = document.createElement('div');
             sq.className = `square ${(r + c) % 2 === 0 ? 'light' : 'dark'}`;
+            if (lastMove && ((lastMove.fromR === r && lastMove.fromC === c) || (lastMove.toR === r && lastMove.toC === c))) sq.classList.add('last-move');
+            if (hintMove && ((hintMove.fromR === r && hintMove.fromC === c) || (hintMove.toR === r && hintMove.toC === c))) sq.classList.add('hint-square');
             
             if (board[r][c] && board[r][c].type === 'K' && isKingInCheck(board[r][c].color, board)) {
                 sq.classList.add('in-check');
@@ -150,6 +217,10 @@ function executeMove(fromR, fromC, toR, toC, moveObj, isBot = false) {
     const piece = board[fromR][fromC];
     const captured = board[toR][toC];
 
+    if (window.GunahChessSounds) window.GunahChessSounds.play((captured || moveObj.enPassant) ? 'capture' : 'move');
+    if (!isBot) undoStack.push(createSnapshot());
+    hintMove = null;
+
     if (moveObj.enPassant) {
         const epR = fromR;
         const epC = toC;
@@ -203,6 +274,7 @@ function executeMove(fromR, fromC, toR, toC, moveObj, isBot = false) {
 
 function finalizeMove(fromR, fromC, toR, toC) {
     moveHistory.push(getAlgebraicNotation(fromR, fromC, toR, toC));
+    lastMove = { fromR, fromC, toR, toC };
     turn = turn === 'w' ? 'b' : 'w';
     selectedSquare = null;
     validMovesForSelected = [];
@@ -212,6 +284,7 @@ function finalizeMove(fromR, fromC, toR, toC) {
 
     if (!hasMoves) {
         isGameOver = true;
+        if (window.GunahChessSounds) window.GunahChessSounds.play(inCheck ? 'checkmate' : 'move');
         if (inCheck) {
             statusEl.textContent = `CHECKMATE! ${turn === 'w' ? botName : playerName} Wins!`;
             statusEl.style.color = 'var(--accent-red-bright)';
@@ -220,16 +293,22 @@ function finalizeMove(fromR, fromC, toR, toC) {
             statusEl.style.color = 'var(--text-muted)';
         }
     } else {
+        if (inCheck && window.GunahChessSounds) window.GunahChessSounds.play('check');
         updateStatus();
         if (turn === botColor && !isGameOver) {
             // Trigger Bot
             isBotThinking = true;
-            setTimeout(makeBotMove, 500); // 500ms delay for realism
+            updateControlStates();
+            botTimer = setTimeout(() => {
+                botTimer = null;
+                makeBotMove();
+            }, 500); // 500ms delay for realism
         }
     }
 
     renderBoard();
     renderSidebar();
+    updateControlStates();
 }
 
 function makeBotMove() {
@@ -238,6 +317,41 @@ function makeBotMove() {
         executeMove(bestMove.fromR, bestMove.fromC, bestMove.toR, bestMove.toC, bestMove.moveObj, true);
     }
     isBotThinking = false;
+    updateControlStates();
+}
+
+function undoMove() {
+    if (!undoStack.length) return;
+    if (botTimer) clearTimeout(botTimer);
+    botTimer = null;
+    const snapshot = undoStack.pop();
+    restoreSnapshot(snapshot);
+    statusEl.textContent = 'Last move undone';
+    statusEl.style.color = 'var(--text-main)';
+}
+
+function showHint() {
+    if (isGameOver || turn !== playerColor || isBotThinking || pendingPromotion) return;
+    const bestMove = getBestMove(playerColor, board, 1000);
+    if (!bestMove) {
+        statusEl.textContent = 'No legal hint available';
+        return;
+    }
+    hintMove = {
+        fromR: bestMove.fromR, fromC: bestMove.fromC,
+        toR: bestMove.toR, toC: bestMove.toC
+    };
+    selectedSquare = null;
+    validMovesForSelected = [];
+    renderBoard();
+    const files = 'abcdefgh';
+    statusEl.textContent = `Hint: ${files[bestMove.fromC]}${8 - bestMove.fromR} → ${files[bestMove.toC]}${8 - bestMove.toR}`;
+    statusEl.style.color = 'var(--accent-gold)';
+}
+
+function flipBoard() {
+    boardFlipped = !boardFlipped;
+    renderBoard();
 }
 
 function showPromotionModal(color) {
@@ -246,6 +360,7 @@ function showPromotionModal(color) {
         const btn = document.createElement('button');
         btn.className = `promo-btn ${color}-${type}`;
         btn.onclick = () => {
+            if (window.GunahChessSounds) window.GunahChessSounds.play('promotion');
             board[pendingPromotion.to.r][pendingPromotion.to.c] = { type, color, hasMoved: true };
             const { from, to } = pendingPromotion;
             pendingPromotion = null;
@@ -380,3 +495,31 @@ function getAlgebraicNotation(fromR, fromC, toR, toC) {
 
 initGame();
 document.getElementById('btn-new-game').addEventListener('click', initGame);
+document.getElementById('btn-undo').addEventListener('click', undoMove);
+document.getElementById('btn-hint').addEventListener('click', showHint);
+document.getElementById('btn-flip').addEventListener('click', flipBoard);
+const soundButton = document.getElementById('btn-sound');
+function refreshSoundButton() {
+    if (!soundButton || !window.GunahChessSounds) return;
+    const enabled = window.GunahChessSounds.isEnabled();
+    soundButton.textContent = 'Sound: ' + (enabled ? 'ON' : 'OFF');
+    soundButton.setAttribute('aria-pressed', String(enabled));
+}
+if (soundButton && window.GunahChessSounds) {
+    refreshSoundButton();
+    soundButton.addEventListener('click', () => {
+        window.GunahChessSounds.unlock();
+        window.GunahChessSounds.toggle();
+        refreshSoundButton();
+    });
+}
+
+document.addEventListener('keydown', event => {
+    const target = event.target;
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+        target?.matches('input, textarea, select, [contenteditable="true"]')) return;
+    const key = event.key.toLowerCase();
+    if (key === 'z') { event.preventDefault(); undoMove(); }
+    else if (key === 'h') { event.preventDefault(); showHint(); }
+    else if (key === 'f') { event.preventDefault(); flipBoard(); }
+});

@@ -161,3 +161,32 @@ body { background-color: var(--bg-void); color: var(--text-main); height: 100dvh
     .menu-nav { max-width: 90%; }
     .opponent-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* =========================================
+   GAMEPLAY UPGRADE: MOVE FEEDBACK & CONTROLS
+   ========================================= */
+.square.last-move {
+    background-image: linear-gradient(rgba(212, 175, 55, 0.30), rgba(212, 175, 55, 0.30));
+}
+.square.hint-square {
+    background-image: linear-gradient(rgba(35, 190, 110, 0.42), rgba(35, 190, 110, 0.42));
+    box-shadow: inset 0 0 0 3px rgba(35, 190, 110, 0.95);
+}
+.game-controls .btn-outline:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+.game-controls .shortcut {
+    opacity: 0.65;
+    font-size: 0.72em;
+    margin-left: 3px;
+}
+@media (max-width: 1000px) {
+    .game-body { height: auto; min-height: 100dvh; overflow-y: auto; }
+    #game-layout { height: auto; min-height: 100dvh; padding: 8px; }
+    .board-wrapper { width: min(95vw, 55vh); max-width: 95vw; max-height: none; flex-shrink: 0; }
+    .side-panel { flex: none; }
+    .move-history { height: 90px; flex: none; }
+    .game-controls { flex-wrap: wrap; }
+    .game-controls .btn-red, .game-controls .btn-outline { flex: 1 1 calc(33.333% - 8px); min-width: 90px; }
+}
